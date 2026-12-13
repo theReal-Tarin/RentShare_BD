@@ -1,0 +1,340 @@
+
+/* RENTSHARE BD — PREMIUM DASHBOARD */
+
+:root {
+  --rs-sidebar: #193d2c;
+  --rs-sidebar-active: #426e50;
+  --rs-sidebar-hover: #31583f;
+  --rs-soft: #e6eee2;
+  --rs-shadow: 0 5px 24px rgba(36, 59, 48, 0.06);
+}
+
+[data-theme="dark"] {
+  --rs-sidebar: #10291e;
+  --rs-sidebar-active: #345c43;
+  --rs-sidebar-hover: #254835;
+  --rs-soft: #2b4334;
+  --rs-shadow: 0 5px 24px rgba(0, 0, 0, 0.15);
+}
+
+/* MAIN APPLICATION LAYOUT */
+
+.rs-dashboard {
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  min-height: 85vh;
+}
+
+.rs-dashboard > main {
+  min-width: 0;
+  width: 100%;
+}
+
+/* DESKTOP SIDEBAR */
+
+.rs-dashboard .rs-sidebar {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 20px;
+  min-height: calc(100vh - 40px);
+  padding: 22px 14px;
+  border-radius: 22px;
+  background: var(--rs-sidebar);
+  color: #ffffff;
+}
+
+.rs-sidebar h2 {
+  color: #ffffff;
+}
+
+.rs-sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rs-dashboard .rs-nav-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 13px 12px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: #e5eee5;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 180ms ease;
+}
+
+.rs-dashboard .rs-nav-button:hover {
+  background: var(--rs-sidebar-hover);
+}
+
+.rs-dashboard .rs-nav-active {
+  background: var(--rs-sidebar-active);
+  color: #ffffff;
+  font-weight: 650;
+}
+
+/* WORKSPACE HEADER */
+
+.rs-dashboard .rs-workspace-header {
+  padding: 20px 24px;
+  border: 1px solid var(--border, #dce3d9);
+  border-radius: 18px;
+  background: var(--surface, #ffffff);
+  box-shadow: var(--rs-shadow);
+}
+
+/* PREMIUM WELCOME BANNER */
+
+.rs-dashboard .rs-welcome {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 260px;
+  padding: 36px;
+  border-radius: 24px;
+  background:
+    radial-gradient(
+      circle at 95% 10%,
+      #56866a 0%,
+      transparent 48%
+    ),
+    linear-gradient(
+      135deg,
+      #35694b 0%,
+      #193d2c 100%
+    );
+  color: #ffffff;
+}
+
+.rs-welcome h2 {
+  color: #ffffff;
+  font-size: clamp(30px, 4vw, 46px);
+  font-weight: 750;
+  letter-spacing: -1.5px;
+  line-height: 1.15;
+}
+
+.rs-welcome p {
+  color: #dcebe0;
+}
+
+.rs-dashboard .rs-welcome button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: auto;
+  padding: 13px 20px;
+  border-radius: 11px;
+  background: #f8f5ed;
+  color: #254b35;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.rs-dashboard .rs-welcome button:hover {
+  background: #ffffff;
+}
+
+/* FEATURE CARDS */
+
+.rs-dashboard .rs-feature-card {
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--border, #dce3d9);
+  border-radius: 18px;
+  background: var(--surface, #ffffff);
+  color: var(--foreground, #243b30);
+  box-shadow: var(--rs-shadow);
+}
+
+.rs-dashboard .rs-feature-link {
+  display: block;
+  width: 100%;
+  min-height: 165px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+.rs-dashboard .rs-feature-link:hover {
+  transform: translateY(-4px);
+  border-color: #729780;
+  box-shadow: 0 12px 30px rgba(36, 59, 48, 0.12);
+}
+
+.rs-feature-link h4 {
+  font-size: 18px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.rs-feature-link p {
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+}
+
+.rs-dashboard .rs-feature-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  background: var(--rs-soft);
+  color: var(--accent, #32664a);
+}
+
+/* MODULE SCREENS */
+
+.rs-module {
+  min-width: 0;
+  width: 100%;
+}
+
+.rs-module > section {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.rs-dashboard [hidden] {
+  display: none !important;
+}
+
+/* MOBILE NAVIGATION */
+
+.rs-dashboard .rs-mobile-tabs {
+  display: none;
+}
+
+.rs-dashboard .rs-mobile-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  width: auto;
+  padding: 11px 14px;
+  border: 1px solid var(--border, #dce3d9);
+  border-radius: 11px;
+  background: var(--surface, #ffffff);
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--foreground, #243b30);
+}
+
+.rs-dashboard .rs-mobile-tab-active {
+  background: #32664a;
+  border-color: #32664a;
+  color: #ffffff;
+}
+
+/* INTERACTION AND ACCESSIBILITY */
+
+.rs-dashboard button {
+  cursor: pointer;
+}
+
+.rs-dashboard button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.rs-dashboard button:focus-visible {
+  outline: 3px solid #88b99a;
+  outline-offset: 3px;
+}
+
+.rs-dashboard input:focus,
+.rs-dashboard textarea:focus,
+.rs-dashboard select:focus {
+  outline: 2px solid #88b99a;
+  outline-offset: 1px;
+}
+
+.rs-dashboard input[type="checkbox"],
+.rs-dashboard input[type="range"] {
+  accent-color: #32664a;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] textarea,
+[data-theme="dark"] select {
+  color-scheme: dark;
+}
+
+/* RESPONSIVE TABLET AND MOBILE */
+
+@media (max-width: 1023px) {
+  .rs-dashboard {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+
+  .rs-dashboard .rs-sidebar {
+    display: none;
+  }
+
+  .rs-dashboard .rs-mobile-tabs {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 4px 0 10px;
+    scrollbar-width: thin;
+  }
+}
+
+@media (max-width: 640px) {
+  .rs-dashboard {
+    gap: 12px;
+  }
+
+  .rs-dashboard .rs-workspace-header {
+    padding: 16px;
+    border-radius: 15px;
+  }
+
+  .rs-dashboard .rs-welcome {
+    min-height: 240px;
+    padding: 24px;
+    border-radius: 18px;
+  }
+
+  .rs-dashboard .rs-feature-card {
+    padding: 18px;
+    border-radius: 15px;
+  }
+
+  .rs-dashboard .rs-feature-link {
+    min-height: 140px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-dashboard *,
+  .rs-dashboard *::before,
+  .rs-dashboard *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
