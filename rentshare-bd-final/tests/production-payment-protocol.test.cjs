@@ -1,0 +1,20 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test loader. */
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const ts=require('typescript');
+const mod={exports:{}};
+const src=fs.readFileSync(path.join(__dirname,'../app/lib/productionPaymentProtocol.ts'),'utf8');
+const out=ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},reportDiagnostics:true});
+assert.equal(out.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+new Function('module','exports',out.outputText)(mod,mod.exports);
+const {reservePaymentBinding:reserve,recordCreation:create,evaluateProviderObservation:observe}=mod.exports;
+const b={invoiceId:'a'.repeat(64),invoiceVersion:2,payerUid:'tenant',recipientUid:'landlord',merchantRevision:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',merchantReference:'merchant1',amountPaisa:100000,currency:'BDT',method:'bkash',attemptId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'};
+const ready=()=>create(reserve(b),{kind:'created',providerPaymentId:'p1'});
+const observation={invoiceId:b.invoiceId,invoiceVersion:b.invoiceVersion,attemptId:b.attemptId,merchantRevision:b.merchantRevision,merchantReference:b.merchantReference,recipientUid:b.recipientUid,amountPaisa:b.amountPaisa,currency:'BDT',providerPaymentId:'p1',outcome:'completed',providerTransactionId:'tx1'};
+test('binding validates exact recipient, revision, amount and currency',()=>{assert.equal(reserve(b).state,'reserved');for(const x of [{amountPaisa:0},{invoiceVersion:0},{recipientUid:b.payerUid},{merchantRevision:'bad'},{currency:'USD'},{method:'nagad'}])assert.throws(()=>reserve({...b,...x}));});
+test('duplicate or uncertain create never permits a new create',()=>{assert.throws(()=>create(ready(),{kind:'created',providerPaymentId:'p2'}));const a=create(reserve(b),{kind:'uncertain'});assert.throws(()=>create(a,{kind:'created',providerPaymentId:'p1'}));assert.throws(()=>observe(a,observation));});
+test('wrong amount, invoice, attempt, recipient and merchant cannot settle',()=>{for(const x of [{amountPaisa:1},{invoiceVersion:3},{invoiceId:'b'.repeat(64)},{attemptId:'bad'},{recipientUid:'other'},{merchantReference:'other'},{merchantRevision:'other'},{currency:'USD'},{providerPaymentId:'p2'}])assert.throws(()=>observe(ready(),{...observation,...x}));});
+test('matched completed observation is only a settlement candidate and replay is idempotent',()=>{const a=observe(ready(),observation);assert.equal(a.state,'settlement_candidate');assert.deepEqual(observe(a,observation),a);assert.throws(()=>observe(a,{...observation,providerTransactionId:'tx2'}));});
+test('unknown state remains uncertain; conflicting terminal status rejected',()=>{const {providerTransactionId,...o}=observation;assert.equal(providerTransactionId,'tx1');const a=observe(ready(),{...o,outcome:'unknown'});assert.equal(a.state,'uncertain');assert.equal(observe(a,observation).state,'settlement_candidate');const unpaid=observe(ready(),{...o,outcome:'terminal_unpaid'});assert.throws(()=>observe(unpaid,observation));assert.deepEqual(observe(unpaid,{...o,outcome:'terminal_unpaid'}),unpaid);});

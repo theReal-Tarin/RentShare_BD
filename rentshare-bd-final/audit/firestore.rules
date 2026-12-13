@@ -1,0 +1,1256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================
+    // AUTHENTICATION AND ACCOUNT RESTRICTIONS
+    // =========================================
+
+    function verified() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.auth_time is int
+        && request.auth.token.auth_time > 0
+        && request.auth.token.auth_time <= request.time.toMillis() / 1000 + 60
+        && accountAllowed();
+    }
+
+    function accountAllowed() {
+      let path = /databases/$(database)/documents/accountRestrictions/$(request.auth.uid);
+
+      return !exists(path)
+        || (
+          get(path).data.disabled == false
+          && get(path).data.minAuthTime is int
+          && get(path).data.minAuthTime >= 0
+          && request.auth.token.auth_time >
+            get(path).data.minAuthTime
+        );
+    }
+
+    function hasRole(role) {
+      return verified()
+        && exists(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role == role;
+    }
+
+    function hasRentalRole() {
+      return verified()
+        && exists(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role in [
+          'tenant',
+          'landlord'
+        ];
+    }
+
+    // =========================================
+    // USER PROFILES
+    // =========================================
+
+    match /users/{userId} {
+
+      allow get: if verified()
+        && request.auth.uid == userId;
+
+      allow create: if verified()
+        && request.auth.uid == userId
+
+        && request.resource.data.keys().hasAll([
+          'uid', 'fullName', 'email',
+          'phone', 'role', 'createdAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'uid', 'fullName', 'email',
+          'phone', 'role', 'createdAt'
+        ])
+
+        && request.resource.data.uid == userId
+        && request.resource.data.email ==
+          request.auth.token.email
+
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() >= 2
+        && request.resource.data.fullName.size() <= 80
+
+        && request.resource.data.phone is string
+        && request.resource.data.phone.matches(
+          '^01[3-9][0-9]{8}$'
+        )
+
+        && request.resource.data.role in [
+          'tenant',
+          'landlord',
+          'service_provider'
+        ]
+
+        && request.resource.data.createdAt == request.time;
+
+      // Account roles cannot be changed directly.
+
+      allow list, update, delete: if false;
+    }
+
+    // =========================================
+    // PROPERTY MARKETPLACE
+    // =========================================
+
+    match /properties/{propertyId} {
+
+      allow get: if verified()
+        && (
+          resource.data.available == true
+          || resource.data.ownerId == request.auth.uid
+        );
+
+      allow list: if verified()
+        && request.query.limit <= 100
+        && (
+          resource.data.available == true
+          || resource.data.ownerId == request.auth.uid
+        );
+
+      // Only landlords can publish properties.
+
+      allow create: if hasRole('landlord')
+
+        && request.resource.data.keys().hasAll([
+          'title', 'district', 'area', 'type',
+          'rent', 'description', 'ownerId',
+          'available', 'createdAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'title', 'district', 'area', 'type',
+          'rent', 'description', 'ownerId',
+          'available', 'createdAt'
+        ])
+
+        && request.resource.data.ownerId == request.auth.uid
+
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.title.size() <= 100
+
+        && request.resource.data.district is string
+        && request.resource.data.district.size() >= 2
+        && request.resource.data.district.size() <= 50
+
+        && request.resource.data.area is string
+        && request.resource.data.area.size() >= 2
+        && request.resource.data.area.size() <= 100
+
+        && request.resource.data.type in [
+          'Flat',
+          'Room',
+          'Sublet',
+          'Shared accommodation'
+        ]
+
+        && request.resource.data.rent is int
+        && request.resource.data.rent > 0
+        && request.resource.data.rent <= 1000000
+
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 2000
+
+        && request.resource.data.available is bool
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if hasRole('landlord')
+
+        && resource.data.ownerId == request.auth.uid
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['available'])
+
+        && request.resource.data.available is bool
+
+       
+        && (
+          request.resource.data.available == false
+
+          || (
+            resource.data.get(
+              'moderationBlocked',
+              false
+            ) == false
+
+            && !exists(
+              /databases/$(database)/documents/rentalOccupancy/$(propertyId)
+            )
+          )
+        );
+
+
+      allow delete: if false;
+    }
+
+    // =========================================
+    // RENTAL REQUESTS
+    // =========================================
+
+    match /rentalRequests/{requestId} {
+
+      allow read: if hasRentalRole()
+        && (
+          resource.data.tenantId == request.auth.uid
+          || resource.data.landlordId == request.auth.uid
+        );
+
+      // Only tenants can request rental properties.
+
+      allow create: if hasRole('tenant')
+
+        && request.resource.data.keys().hasAll([
+          'propertyId', 'propertyTitle', 'tenantId',
+          'landlordId', 'status', 'createdAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'propertyId', 'propertyTitle', 'tenantId',
+          'landlordId', 'status', 'createdAt'
+        ])
+
+        && request.resource.data.propertyId is string
+
+        && request.resource.data.propertyId.matches(
+          '^[A-Za-z0-9]{20}$'
+        )
+
+        && request.resource.data.tenantId == request.auth.uid
+
+        && requestId ==
+          request.resource.data.propertyId
+          + '_'
+          + request.auth.uid
+
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+
+        && exists(
+          /databases/$(database)/documents/properties/$(request.resource.data.propertyId)
+        )
+
+        && get(
+          /databases/$(database)/documents/properties/$(request.resource.data.propertyId)
+        ).data.available == true
+
+        && get(
+          /databases/$(database)/documents/properties/$(request.resource.data.propertyId)
+        ).data.get('moderationBlocked', false) == false
+
+        && get(
+          /databases/$(database)/documents/properties/$(request.resource.data.propertyId)
+        ).data.ownerId == request.resource.data.landlordId
+
+        && get(
+          /databases/$(database)/documents/properties/$(request.resource.data.propertyId)
+        ).data.title == request.resource.data.propertyTitle
+
+        && request.resource.data.landlordId != request.auth.uid;
+
+      // Only the relevant landlord can respond.
+
+      allow update: if hasRole('landlord')
+
+        && resource.data.landlordId == request.auth.uid
+        && resource.data.status == 'pending'
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['status'])
+
+        && request.resource.data.status in [
+          'accepted',
+          'rejected'
+        ]
+
+        && (
+          request.resource.data.status == 'rejected'
+
+          || (
+            exists(
+              /databases/$(database)/documents/properties/$(resource.data.propertyId)
+            )
+
+            && get(
+              /databases/$(database)/documents/properties/$(resource.data.propertyId)
+            ).data.available == true
+
+            && get(
+              /databases/$(database)/documents/properties/$(resource.data.propertyId)
+            ).data.ownerId == request.auth.uid
+
+            && get(
+              /databases/$(database)/documents/properties/$(resource.data.propertyId)
+            ).data.get('moderationBlocked', false) == false
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================
+    // ROOMMATE MATCHING
+    // =========================================
+
+    match /roommateProfiles/{userId} {
+
+      function validProfile() {
+        let d = request.resource.data;
+
+        return d.keys().hasOnly([
+            'uid', 'nickname', 'district', 'area',
+            'minBudget', 'maxBudget', 'lifestyle',
+            'cleanliness', 'sleep', 'smoking',
+            'active', 'updatedAt'
+          ])
+
+          && d.uid == userId
+
+          && d.nickname is string
+          && d.nickname.size() >= 2
+          && d.nickname.size() <= 40
+
+          && d.district is string
+          && d.district.size() >= 2
+          && d.district.size() <= 50
+
+          && d.area is string
+          && d.area.size() >= 2
+          && d.area.size() <= 100
+
+          && d.minBudget is int
+          && d.maxBudget is int
+          && d.minBudget >= 0
+          && d.maxBudget >= d.minBudget
+          && d.maxBudget <= 1000000
+
+          && d.lifestyle in [
+            'Quiet', 'Social', 'Flexible'
+          ]
+
+          && d.cleanliness is int
+          && d.cleanliness >= 1
+          && d.cleanliness <= 5
+
+          && d.sleep in [
+            'Early', 'Late', 'Flexible'
+          ]
+
+          && d.smoking in [
+            'Non-smoker', 'Smoker'
+          ]
+
+          && d.active is bool
+          && d.updatedAt == request.time;
+      }
+
+      // Roommate matching remains tenant-only.
+
+      allow get: if hasRole('tenant')
+        && (
+          request.auth.uid == userId
+          || resource.data.active == true
+        );
+
+      allow list: if hasRole('tenant')
+        && resource.data.active == true
+        && request.query.limit <= 100;
+
+      allow create, update: if hasRole('tenant')
+        && request.auth.uid == userId
+        && validProfile();
+
+      allow delete: if hasRole('tenant')
+        && request.auth.uid == userId;
+    }
+
+    // =========================================
+    // CONVERSATIONS AND MESSAGING
+    // RENTAL, ROOMMATE AND SERVICE
+    // =========================================
+
+    match /conversations/{conversationId} {
+
+      function member() {
+        return verified()
+          && request.auth.uid in resource.data.members;
+      }
+
+      // =======================================
+      // RENTAL CONVERSATION VALIDATION
+      // =======================================
+
+      function validRental(d) {
+        let r = get(
+          /databases/$(database)/documents/rentalRequests/$(d.referenceId)
+        ).data;
+
+        return hasRentalRole()
+
+          && d.kind == 'rental'
+          && conversationId == 'rental_' + d.referenceId
+          && r.status in ['pending', 'accepted']
+
+          && d.members.hasAll([
+            r.tenantId,
+            r.landlordId
+          ])
+
+          && d.label == r.propertyTitle
+          && d.status == 'active';
+      }
+
+      // =======================================
+      // ROOMMATE CONVERSATION VALIDATION
+      // =======================================
+
+      function validRoommate(d) {
+        let first = get(
+          /databases/$(database)/documents/roommateProfiles/$(d.initiatorId)
+        ).data;
+
+        let second = get(
+          /databases/$(database)/documents/roommateProfiles/$(d.recipientId)
+        ).data;
+
+        return hasRole('tenant')
+
+          && d.kind == 'roommate'
+          && d.referenceId == ''
+
+          && first.active == true
+          && second.active == true
+
+          && (
+            conversationId ==
+              'roommate_'
+              + d.initiatorId
+              + '_'
+              + d.recipientId
+
+            || conversationId ==
+              'roommate_'
+              + d.recipientId
+              + '_'
+              + d.initiatorId
+          )
+
+          && d.label ==
+            first.nickname + ' / ' + second.nickname
+
+          && d.status == 'pending';
+      }
+
+      // =======================================
+      // CONVERSATION READ PERMISSIONS
+      // =======================================
+
+      allow get: if member();
+
+      allow list: if member()
+        && request.query.limit <= 100;
+
+      // =======================================
+      // CONVERSATION CREATION
+      // SERVICE CONVERSATIONS ARE SERVER ONLY
+      // =======================================
+
+      allow create: if verified()
+
+        && request.resource.data.keys().hasOnly([
+          'kind', 'members', 'initiatorId',
+          'recipientId', 'referenceId',
+          'label', 'status', 'createdAt'
+        ])
+
+        && request.resource.data.initiatorId ==
+          request.auth.uid
+
+        && request.resource.data.recipientId is string
+
+        && request.resource.data.recipientId !=
+          request.auth.uid
+
+        && request.resource.data.members is list
+        && request.resource.data.members.size() == 2
+
+        && request.resource.data.members.hasAll([
+          request.resource.data.initiatorId,
+          request.resource.data.recipientId
+        ])
+
+        && request.resource.data.referenceId is string
+        && request.resource.data.label is string
+        && request.resource.data.label.size() <= 100
+        && request.resource.data.createdAt == request.time
+
+        && (
+          validRental(request.resource.data)
+          || validRoommate(request.resource.data)
+        );
+
+      // =======================================
+      // CONVERSATION STATUS PROTECTION
+      // =======================================
+
+      allow update: if member()
+
+        // Ordinary clients can close service
+        // conversations but cannot activate
+        // or reopen them.
+
+        && (
+          resource.data.kind != 'service'
+          || request.resource.data.status == 'closed'
+        )
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['status'])
+
+        && (
+          (
+            resource.data.status == 'pending'
+            && request.auth.uid ==
+              resource.data.recipientId
+
+            && request.resource.data.status == 'active'
+          )
+
+          || (
+            resource.data.status in ['pending', 'active']
+            && request.resource.data.status == 'closed'
+          )
+        );
+
+      allow delete: if false;
+
+      // =======================================
+      // INDIVIDUAL MESSAGES
+      // =======================================
+
+      match /messages/{messageId} {
+
+        function conversation() {
+          return get(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data;
+        }
+
+        function participant() {
+          return verified()
+            && request.auth.uid in conversation().members;
+        }
+
+        // =====================================
+        // SERVICE PARTICIPANT ACCOUNT PROTECTION
+        // =====================================
+
+        function serviceAccountAllowed(uid) {
+
+          let path =
+            /databases/$(database)/documents/accountRestrictions/$(uid);
+
+          return !exists(path)
+            || (
+              get(path).data.disabled == false
+              && get(path).data.minAuthTime is int
+            );
+        }
+
+        // =====================================
+        // SERVICE ARRANGEMENT VALIDATION
+        // =====================================
+
+        function serviceArrangementAllowsMessages(chat) {
+
+          let arrangement = get(
+            /databases/$(database)/documents/serviceHiringRequests/$(chat.referenceId)
+          ).data;
+
+          let mode = arrangement.get(
+            'serviceMode',
+            'monthly_hire'
+          );
+
+          return chat.kind == 'service'
+
+            && conversationId ==
+              'service_' + chat.referenceId
+
+            && chat.referenceId.matches(
+              '^[A-Za-z0-9]{20}$'
+            )
+
+            && arrangement.hirerId is string
+            && arrangement.providerId is string
+
+            && arrangement.hirerId !=
+              arrangement.providerId
+
+            && chat.members is list
+
+            && chat.members.size() == 2
+
+            && chat.members.hasAll([
+              arrangement.hirerId,
+              arrangement.providerId
+            ])
+
+            && chat.initiatorId ==
+              arrangement.hirerId
+
+            && chat.recipientId ==
+              arrangement.providerId
+
+            && arrangement.status == 'active'
+
+            && arrangement.startAt is int
+
+            && arrangement.startAt > 0
+
+            && arrangement.startAt <=
+              request.time.toMillis()
+
+            && serviceAccountAllowed(
+              arrangement.hirerId
+            )
+
+            && serviceAccountAllowed(
+              arrangement.providerId
+            )
+
+            && (
+              (
+                mode == 'service_request'
+
+                && arrangement.endAt == null
+
+                && chat.endAtMs == null
+              )
+
+              || (
+                mode in [
+                  'monthly_hire',
+                  'subscription'
+                ]
+
+                && arrangement.endAt is int
+
+                && chat.endAtMs ==
+                  arrangement.endAt
+
+                && arrangement.endAt >
+                  request.time.toMillis()
+              )
+            );
+        }
+
+        // =====================================
+        // MESSAGE PERMISSION BY CONVERSATION TYPE
+        // =====================================
+
+        function canSendMessage() {
+
+          let chat = conversation();
+
+          return chat.status == 'active'
+
+            && (
+              chat.kind in [
+                'rental',
+                'roommate'
+              ]
+
+              || (
+                chat.kind == 'service'
+
+                && serviceArrangementAllowsMessages(
+                  chat
+                )
+              )
+            );
+        }
+
+        // =====================================
+        // MESSAGE READ AND WRITE PERMISSIONS
+        // =====================================
+
+        allow get: if participant();
+
+        allow list: if participant()
+          && request.query.limit <= 100;
+
+        allow create: if participant()
+
+          && canSendMessage()
+
+          && request.resource.data.keys().hasOnly([
+            'senderId', 'text', 'createdAt'
+          ])
+
+          && request.resource.data.senderId ==
+            request.auth.uid
+
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 2000
+
+          && request.resource.data.createdAt ==
+            request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================
+    // HOUSEHOLD MANAGEMENT
+    // TENANT ONLY
+    // =========================================
+
+    match /households/{householdId} {
+
+      function householdMember() {
+        return hasRole('tenant')
+          && request.auth.uid in resource.data.members;
+      }
+
+      function validHousehold(d) {
+        let chat = get(
+          /databases/$(database)/documents/conversations/$(householdId)
+        ).data;
+
+        return d.keys().hasOnly([
+            'name', 'members', 'createdBy', 'createdAt'
+          ])
+
+          && chat.kind == 'roommate'
+          && chat.status == 'active'
+
+          && d.members is list
+          && d.members.size() == 2
+          && d.members.hasAll(chat.members)
+
+          && request.auth.uid in d.members
+          && d.name == chat.label
+
+          && d.createdBy == request.auth.uid
+          && d.createdAt == request.time;
+      }
+
+      allow get: if householdMember();
+
+      allow list: if householdMember()
+        && request.query.limit <= 50;
+
+      allow create: if hasRole('tenant')
+        && validHousehold(request.resource.data);
+
+      allow update, delete: if false;
+
+      function memberOfHousehold() {
+        return hasRole('tenant')
+
+          && request.auth.uid in get(
+            /databases/$(database)/documents/households/$(householdId)
+          ).data.members;
+      }
+
+      function validDate(d) {
+        return d.month is string
+
+          && d.month.matches(
+            '^[0-9]{4}-(0[1-9]|1[0-2])$'
+          )
+
+          && d.date is string
+
+          && d.date.matches(
+            d.month + '-(0[1-9]|[12][0-9]|3[01])'
+          );
+      }
+
+      // =======================================
+      // HOUSEHOLD EXPENSES
+      // =======================================
+
+      match /expenses/{expenseId} {
+
+        allow get: if memberOfHousehold();
+
+        allow list: if memberOfHousehold()
+          && request.query.limit <= 200;
+
+        allow create: if memberOfHousehold()
+
+          && !expenseId.matches('^service_.*$')
+
+          && request.resource.data.keys().hasOnly([
+            'title', 'category', 'amountPaisa',
+            'date', 'month', 'recordedBy',
+            'status', 'createdAt'
+          ])
+
+          && request.resource.data.recordedBy ==
+            request.auth.uid
+
+          && request.resource.data.title is string
+          && request.resource.data.title.size() >= 2
+          && request.resource.data.title.size() <= 100
+
+          && request.resource.data.category in [
+            'Rent',
+            'Electricity',
+            'Gas',
+            'Water',
+            'Internet',
+            'Groceries',
+            'Meals',
+            'Maintenance',
+            'Other'
+          ]
+
+          && request.resource.data.amountPaisa is int
+          && request.resource.data.amountPaisa > 0
+          && request.resource.data.amountPaisa <= 100000000
+
+          && request.resource.data.status in [
+            'due', 'paid'
+          ]
+
+          && validDate(request.resource.data)
+
+          && request.resource.data.createdAt ==
+            request.time;
+
+        allow update: if memberOfHousehold()
+
+          && resource.data.recordedBy == request.auth.uid
+
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['status'])
+
+          && (
+            (
+              resource.data.status == 'due'
+              && request.resource.data.status == 'paid'
+            )
+
+            || (
+              resource.data.status in ['due', 'paid']
+              && request.resource.data.status == 'void'
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // =======================================
+      // DAILY MEAL LOGS
+      // =======================================
+
+      match /mealLogs/{logId} {
+
+        function validMeal(d) {
+          return d.keys().hasOnly([
+              'uid', 'date', 'month',
+              'count', 'updatedAt'
+            ])
+
+            && d.uid == request.auth.uid
+
+            && logId ==
+              d.date + '_' + request.auth.uid
+
+            && d.count is int
+            && d.count >= 0
+            && d.count <= 10
+
+            && validDate(d)
+            && d.updatedAt == request.time;
+        }
+
+        allow get: if memberOfHousehold();
+
+        allow list: if memberOfHousehold()
+          && request.query.limit <= 200;
+
+        allow create: if memberOfHousehold()
+          && validMeal(request.resource.data);
+
+        allow update: if memberOfHousehold()
+          && resource.data.uid == request.auth.uid
+          && validMeal(request.resource.data);
+
+        allow delete: if memberOfHousehold()
+          && resource.data.uid == request.auth.uid;
+      }
+    }
+
+    // =========================================
+    // WEEKLY MEAL RATE AND MANAGER ROTATION
+    // =========================================
+
+    match /households/{householdId}/mealRates/{weekId} {
+
+      function members() {
+        return get(
+          /databases/$(database)/documents/households/$(householdId)
+        ).data.members;
+      }
+
+      function isMember() {
+        return hasRole('tenant')
+          && request.auth.uid in members();
+      }
+
+      function weekNow() {
+        return int(
+          (
+            request.time.toMillis()
+            + 21600000
+            - 345600000
+          ) / 604800000
+        );
+      }
+
+      function managerForWeek(week) {
+        let m = members();
+
+        let first =
+          m[0] < m[1] ? m[0] : m[1];
+
+        let second =
+          m[0] < m[1] ? m[1] : m[0];
+
+        return week % 2 == 0
+          ? first
+          : second;
+      }
+
+      allow get: if isMember();
+
+      allow list: if isMember()
+        && request.query.limit <= 6;
+
+      allow create: if isMember()
+
+        && members().size() == 2
+        && members()[0] != members()[1]
+
+        && request.auth.uid ==
+          managerForWeek(weekNow())
+
+        && weekId == string(weekNow())
+
+        && request.resource.data.keys().hasAll([
+          'week', 'ratePaisa', 'setBy', 'createdAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'week', 'ratePaisa', 'setBy', 'createdAt'
+        ])
+
+        && request.resource.data.week is int
+        && request.resource.data.week == weekNow()
+
+        && request.resource.data.ratePaisa is int
+        && request.resource.data.ratePaisa >= 1
+        && request.resource.data.ratePaisa <= 1000000
+
+        && request.resource.data.setBy ==
+          request.auth.uid
+
+        && request.resource.data.createdAt ==
+          request.time;
+
+      // Locked rates cannot be edited or deleted.
+
+      allow update, delete: if false;
+    }
+
+    // =========================================
+    // RENTCOIN SIMULATED WALLET
+    // TENANT AND LANDLORD ONLY
+    // =========================================
+
+  
+// =========================================
+// LEGACY RENTCOIN — DISABLED
+// Historical records preserved
+// =========================================
+
+match /sandboxWallets/{document=**} {
+  allow read, write: if false;
+}
+
+// =========================================
+// RENTAL AGREEMENTS — SERVER ONLY
+// =========================================
+
+match /rentalAgreements/{document=**} {
+  allow read, write: if false;
+}
+
+match /rentalOccupancy/{document=**} {
+  allow read, write: if false;
+}
+
+// =========================================
+// PAYMENT SETTINGS — SERVER ONLY
+// =========================================
+
+match /paymentSettings/{document=**} {
+  allow read, write: if false;
+}
+
+match /paymentCredentials/{document=**} {
+  allow read, write: if false;
+}
+
+// =========================================
+// PAYMENT INVOICES — SERVER ONLY
+// =========================================
+
+match /paymentInvoices/{document=**} {
+  allow read, write: if false;
+}
+
+// =========================================
+// PAYMENT TRANSACTIONS — SERVER ONLY
+// =========================================
+
+match /paymentTransactions/{document=**} {
+  allow read, write: if false;
+}
+
+match /paymentEvents/{document=**} {
+  allow read, write: if false;
+}
+
+// =========================================
+// PRIVATE PAYMENT LEDGERS — SERVER ONLY
+// =========================================
+
+match /paymentLedgers/{document=**} {
+  allow read, write: if false;
+}
+
+// =========================================
+// PAYMENT GATEWAY USAGE — SERVER ONLY
+// =========================================
+
+match /paymentGatewayUsage/{document=**} {
+  allow read, write: if false;
+}
+
+
+    // =========================================
+    // AI USAGE TRACKING
+    // SERVER ONLY
+    // =========================================
+
+    match /aiUsage/{recordId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // PROPERTY REPORTS
+    // SERVER ONLY
+    // =========================================
+
+    match /propertyReports/{reportId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // IMAGE UPLOAD USAGE
+    // SERVER ONLY
+    // =========================================
+
+    match /imageUsage/{recordId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // ADMINISTRATOR ACCOUNT RESTRICTIONS
+    // SERVER ONLY
+    // =========================================
+
+    match /accountRestrictions/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // PERSONAL IDENTITY VERIFICATION
+    // SERVER ONLY
+    // =========================================
+
+    match /identityVerifications/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // ENCRYPTED NID DOCUMENTS
+    // SERVER ONLY
+    // =========================================
+
+    match /identityDocuments/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // HOME AND UTILITY SERVICE PROVIDERS
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceProviders/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // SERVICE HIRING REQUESTS
+    // MONTHLY, ON-DEMAND AND SUBSCRIPTIONS
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceHiringRequests/{requestId=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // UNIQUE CUSTOMER-PROVIDER PAIRS
+    // DUPLICATE ARRANGEMENT PROTECTION
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceHiringPairs/{pairId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // BUSINESS REGISTRATION VERIFICATION
+    // SERVER ONLY
+    // =========================================
+
+    match /businessVerifications/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // PROFESSIONAL CREDENTIAL VERIFICATION
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceCredentialVerifications/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // ENCRYPTED SERVICE VERIFICATION DOCUMENTS
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceVerificationDocuments/{documentId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // SERVICE VERIFICATION USAGE TRACKING
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceVerificationUsage/{recordId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // SERVICE HIRING AND RENEWAL USAGE TRACKING
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceHiringUsage/{recordId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // ENCRYPTED BUSINESS VERIFICATION DOCUMENTS
+    // SERVER ONLY
+    // =========================================
+
+    match /businessVerificationDocuments/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // ENCRYPTED PROFESSIONAL CREDENTIALS
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceCredentialDocuments/{userId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // SERVICE MARKETPLACE SAFETY REPORTS
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceReports/{reportId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // SERVICE MODERATION AUDIT HISTORY
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceModerationAudit/{auditId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // SERVICE REPORTING QUOTAS
+    // SERVER ONLY
+    // =========================================
+
+    match /serviceReportUsage/{recordId} {
+      allow read, write: if false;
+    }
+
+    // =========================================
+    // DEFAULT DENY
+    // ALL UNRECOGNIZED COLLECTIONS ARE PROTECTED
+    // =========================================
+
+    // Financial data is server-only, including every nested revision.
+    match /paymentAuditLogs/{rest=**} { allow read, write: if false; }
+    match /paymentRequests/{rest=**} { allow read, write: if false; }
+    match /paymentLocks/{rest=**} { allow read, write: if false; }
+    match /liveAttempts/{rest=**} { allow read, write: if false; }
+    match /reviewedObligations/{rest=**} { allow read, write: if false; }
+    match /verifiedSettlements/{rest=**} { allow read, write: if false; }
+    match /verifiedRefunds/{rest=**} { allow read, write: if false; }
+    match /financialCases/{rest=**} { allow read, write: if false; }
+    match /financialHolds/{rest=**} { allow read, write: if false; }
+    match /authenticatedCallbacks/{rest=**} { allow read, write: if false; }
+    match /consumedCallbacks/{rest=**} { allow read, write: if false; }
+    match /providerChecks/{rest=**} { allow read, write: if false; }
+    match /consumedChecks/{rest=**} { allow read, write: if false; }
+    match /financialReferences/{rest=**} { allow read, write: if false; }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
